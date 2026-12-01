@@ -13,3 +13,7 @@ mlruns/
 
 # Secretos de Streamlit (nunca se suben)
 .streamlit/secrets.toml
+
+# Seguimiento local de experimentos (TF1)
+mlflow.db
+mlartifacts/

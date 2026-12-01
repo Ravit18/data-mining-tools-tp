@@ -1,4 +1,5 @@
 """Descarga, carga y separación del dataset Bank Marketing (UCI id=222)."""
+import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
@@ -54,6 +55,31 @@ def train_val_test_split(df, seed=config.SEED):
         resto, test_size=val_rel, stratify=resto[config.TARGET], random_state=seed
     )
     return train, val, test
+
+
+def temporal_split(df):
+    """Devuelve (pasado, prueba_final), ambos ordenados por fecha.
+
+    - pasado: train + validation antes del corte; sirve para seleccionar y entrenar.
+    - prueba_final: filas de test desde el corte; se evalúa una sola vez, al final del TF1.
+
+    Las filas recientes de train + validation quedan fuera: el TP1 ya midió modelos con ellas.
+    """
+    train, val, test = train_val_test_split(df)
+    desarrollo = pd.concat([train, val])
+    pasado = desarrollo[desarrollo["orden"] < config.TEMPORAL_CUTOFF]
+    prueba_final = test[test["orden"] >= config.TEMPORAL_CUTOFF]
+    return pasado.sort_values("orden"), prueba_final.sort_values("orden")
+
+
+def temporal_folds(pasado):
+    """Ventanas crecientes como lista de (train, val) posicionales, válida para `cv=` en scikit-learn."""
+    orden = pasado["orden"].to_numpy()
+    limites = config.TEMPORAL_VAL_STARTS + [config.TEMPORAL_CUTOFF]
+    return [
+        (np.flatnonzero(orden < inicio), np.flatnonzero((orden >= inicio) & (orden < fin)))
+        for inicio, fin in zip(limites[:-1], limites[1:])
+    ]
 
 
 if __name__ == "__main__":

@@ -19,6 +19,12 @@ LEAKAGE_COLS = ["duration"]
 TEST_SIZE = 0.20
 VAL_SIZE = 0.20
 
+# Validación temporal (TF1), en posiciones de `orden`. El corte es el de la prueba temporal del TP1.
+TEMPORAL_CUTOFF = 36163
+# Inicio de feb, mar y may de 2009. Antes de la fila 24060 nadie tiene historial de campañas
+# (`pdays`, `poutcome`), así que ventanas más tempranas entrenarían sin esa señal.
+TEMPORAL_VAL_STARTS = [28905, 31201, 34177]
+
 NUM_SCALE = ["age", "day"]
 NUM_SIGNED_LOG = ["balance"]
 NUM_LOG = ["campaign", "previous", "pdays"]
