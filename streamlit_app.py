@@ -3,6 +3,7 @@
 Ejecutar localmente desde la raíz del proyecto:
     streamlit run streamlit_app.py
 """
+import csv
 import sys
 from pathlib import Path
 
@@ -14,9 +15,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))  # el pipeline guardado referencia funciones de src.features
 
-from src import config, data  # noqa: E402
-
-MODEL_PATH = config.MODELS_DIR / "modelo_preliminar.joblib"
+from src import config, data, explain  # noqa: E402
 
 JOBS = ["admin.", "blue-collar", "entrepreneur", "housemaid", "management", "retired",
         "self-employed", "services", "student", "technician", "unemployed"]
@@ -26,8 +25,13 @@ ETIQUETAS_JOB = {
     "self-employed": "Independiente", "services": "Servicios", "student": "Estudiante",
     "technician": "Técnico", "unemployed": "Desempleado/a",
 }
-ETIQUETAS_MES = dict(zip(config.MONTH_ORDER, ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio",
-                                             "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]))
+NUMERICAS = ["age", "balance", "campaign", "pdays", "previous"]
+ETIQUETAS_VARIABLE = {
+    "age": "Edad", "balance": "Saldo", "campaign": "Llamadas en esta campaña", "previous": "Contactos anteriores",
+    "pdays": "Días desde el último contacto", "contactado_antes": "Contactado antes", "job": "Ocupación",
+    "marital": "Estado civil", "education": "Educación", "contact": "Medio de contacto",
+    "poutcome": "Resultado anterior", "default": "Mora", "housing": "Hipoteca", "loan": "Préstamo personal",
+}
 DESCONOCIDO = "(desconocido)"
 
 st.set_page_config(page_title="Priorización de llamadas", page_icon="📞", layout="wide")
@@ -35,41 +39,51 @@ st.set_page_config(page_title="Priorización de llamadas", page_icon="📞", lay
 
 @st.cache_resource
 def cargar_modelo():
-    return joblib.load(MODEL_PATH)
+    return joblib.load(config.FINAL_MODEL)
 
 
 @st.cache_data
-def scores_referencia():
-    """Puntajes del modelo sobre validation: sirven para ubicar a un cliente nuevo en el ranking."""
-    df = data.clean(data.load_raw())
-    _, val, _ = data.train_val_test_split(df)
-    X_val, _ = data.split_xy(val)
-    return np.sort(cargar_modelo()["pipeline"].predict_proba(X_val)[:, 1])
+def clientes_ejemplo():
+    """200 clientes posteriores al corte temporal: el modelo no los vio y no son de la prueba final."""
+    train, val, _ = data.train_val_test_split(data.clean(data.load_raw()))
+    recientes = pd.concat([train, val]).query("orden >= @config.TEMPORAL_CUTOFF")
+    return recientes.sample(200, random_state=config.SEED).drop(columns=["y", "orden", "duration", "month", "day"])
 
 
 def percentil(score):
-    ref = scores_referencia()
+    ref = art["puntajes_referencia"]
     return np.searchsorted(ref, score, side="right") / len(ref) * 100
 
 
 def preparar_entrada(df, columnas):
-    """Acepta tanto el formato del proyecto como el CSV original de UCI."""
-    df = df.rename(columns={"day_of_week": "day"}).copy()
+    """Valida un CSV con el formato del proyecto o el original de UCI."""
+    if df.empty:
+        raise ValueError("El archivo no tiene clientes.")
     df = df.replace({"unknown": np.nan, "": np.nan})
     faltan = [c for c in columnas if c not in df.columns]
     if faltan:
         raise ValueError(f"Faltan columnas: {', '.join(faltan)}")
-    return df[columnas]
+    df = df[columnas].copy()
+    for col in NUMERICAS:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    invalidas = [c for c in NUMERICAS if df[c].isna().any()]
+    if invalidas:
+        raise ValueError(f"Hay valores vacíos o no numéricos en: {', '.join(invalidas)}")
+    return df
 
 
 art = cargar_modelo()
-pipeline, umbral, columnas = art["pipeline"], art["umbral"], art["columnas_entrada"]
+pipeline, columnas, capacidad = art["pipeline"], art["columnas_entrada"], art["capacidad"]
 
 st.title("Priorización de clientes para depósitos a plazo")
 st.caption(
     "Proyecto integrador – Data Mining Tools (CC209), UPC. "
     f"Modelo: {art['modelo']} entrenado con el dataset Bank Marketing (UCI). "
     "Usa solo información disponible antes de llamar."
+)
+st.warning(
+    "**Demostración académica; no usar para decidir llamadas reales.** En la prueba final, el modelo captó "
+    "34.7 % de los suscriptores en el top 20 % y la regla de negocio, 35.8 %: no demostró ser mejor."
 )
 
 tab_cliente, tab_lista, tab_info = st.tabs(["Evaluar un cliente", "Priorizar una lista (CSV)", "Sobre el modelo"])
@@ -101,8 +115,6 @@ with tab_cliente:
         st.subheader("Campaña")
         contact = st.selectbox("Medio de contacto", ["cellular", "telephone", DESCONOCIDO],
                                format_func=lambda c: {"cellular": "Celular", "telephone": "Teléfono fijo"}.get(c, c))
-        month = st.selectbox("Mes de la llamada", config.MONTH_ORDER, index=4, format_func=ETIQUETAS_MES.get)
-        day = st.number_input("Día del mes", 1, 31, 15)
         campaign = st.number_input("Llamadas en esta campaña (incluida esta)", 1, 70, 1)
         contactado = st.checkbox("Fue contactado en una campaña anterior")
         pdays = st.number_input("Días desde el último contacto anterior", 0, 999, 180, disabled=not contactado)
@@ -120,41 +132,52 @@ with tab_cliente:
     cliente = pd.DataFrame([{
         "age": age, "job": nulo(job), "marital": marital, "education": nulo(education),
         "default": default, "balance": balance, "housing": housing, "loan": loan,
-        "contact": nulo(contact), "day": day, "month": month, "campaign": campaign,
+        "contact": nulo(contact), "campaign": campaign,
         "pdays": pdays if contactado else -1, "previous": previous if contactado else 0,
         "poutcome": nulo(poutcome) if contactado else np.nan,
     }])[columnas]
     score = float(pipeline.predict_proba(cliente)[:, 1][0])
     pct = percentil(score)
 
-    m1, m2, m3 = st.columns(3)
+    m1, m2 = st.columns(2)
     m1.metric("Puntaje del modelo", f"{score:.3f}")
-    m2.metric("Posición en el ranking", f"Top {100 - pct:.0f} %",
-              help="Comparado con los clientes del conjunto de validación.")
-    m3.metric("Umbral de llamada", f"{umbral:.3f}", help="Puntaje que deja por encima al 20 % de los clientes.")
-    if score >= umbral:
-        st.success("**Recomendación: llamar.** El cliente está dentro del 20 % con mayor puntaje.")
+    m2.metric("Posición de referencia", f"Top {max(1, 100 - pct):.0f} %",
+              help="Comparado con clientes de febrero a mayo de 2009, puntuados por modelos que no los usaron para entrenar.")
+    if pct >= 100 * (1 - capacidad):
+        st.success("**Prioridad alta.** Su puntaje está en el 20 % superior de la referencia.")
     else:
-        st.warning("**Recomendación: no priorizar.** El cliente queda fuera del 20 % con mayor puntaje.")
-    st.caption("El puntaje sirve para ordenar clientes; todavía no está calibrado como probabilidad real.")
+        st.info("**Prioridad baja.** Su puntaje no está en el 20 % superior de la referencia.")
+    st.caption("El puntaje sirve para ordenar clientes; no es una probabilidad calibrada. "
+               "Para decidir a quién llamar dentro de una campaña, usa la pestaña de lista.")
+
+    st.subheader("¿Qué influyó en este puntaje?")
+    aportes = explain.contribuciones(pipeline, cliente).iloc[0]
+    aportes = aportes.loc[aportes.abs().nlargest(6).index].rename(ETIQUETAS_VARIABLE)
+    st.bar_chart(aportes.rename("Aporte al puntaje"), horizontal=True, sort=False, height=260,
+                 x_label="", y_label="Aporte al puntaje")
+    st.caption("Valores SHAP de las 6 variables con mayor aporte. Positivo: sube el puntaje; negativo: lo baja. "
+               "Explican el cálculo del modelo, no las causas de que alguien suscriba.")
 
 # --- Lista CSV --------------------------------------------------------------------------
 with tab_lista:
     st.write(
         "Sube un CSV con una fila por cliente. Columnas requeridas: "
         + ", ".join(f"`{c}`" for c in columnas)
-        + ". También se acepta el formato original de UCI (`day_of_week`, valores `unknown`); "
-          "las columnas `duration` e `y` se ignoran si vienen."
+        + ". También se acepta el formato original de UCI, separado por comas o punto y coma. "
+          "El modelo no usa `duration`, `y` ni las columnas de fecha. "
+          "Se recomienda llamar al **20 % con mayor puntaje de la lista**."
     )
     archivo = st.file_uploader("Archivo CSV", type="csv")
-    usar_ejemplo = st.toggle("Usar 200 clientes de ejemplo del conjunto de validación")
+    usar_ejemplo = st.toggle("Usar 200 clientes de ejemplo (no usados para entrenar)")
 
     lista = None
     if archivo is not None:
-        lista = pd.read_csv(archivo)
+        try:
+            lista = pd.read_csv(archivo, sep=None, engine="python")
+        except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError, csv.Error):
+            st.error("No se pudo leer el archivo. Comprueba que sea un CSV en UTF-8.")
     elif usar_ejemplo:
-        _, val, _ = data.train_val_test_split(data.clean(data.load_raw()))
-        lista = val.drop(columns=["y", "orden", "duration"]).head(200)
+        lista = clientes_ejemplo()
 
     if lista is not None:
         try:
@@ -164,9 +187,10 @@ with tab_lista:
         else:
             resultado = lista.copy()
             resultado["puntaje"] = pipeline.predict_proba(X)[:, 1]
-            resultado["llamar"] = np.where(resultado["puntaje"] >= umbral, "sí", "no")
-            resultado = resultado.sort_values("puntaje", ascending=False)
-            resultado.insert(0, "prioridad", range(1, len(resultado) + 1))
+            resultado = resultado.sort_values("puntaje", ascending=False, kind="stable")
+            resultado["prioridad"] = range(1, len(resultado) + 1)
+            n_llamar = int(np.ceil(len(resultado) * capacidad))
+            resultado["llamar"] = np.where(resultado["prioridad"] <= n_llamar, "sí", "no")
             primeras = ["prioridad", "puntaje", "llamar"]
             resultado = resultado[primeras + [c for c in resultado.columns if c not in primeras]]
 
@@ -185,20 +209,25 @@ with tab_info:
     st.markdown(
         "**Usuario → formulario o CSV → preprocesamiento (`src/features.py`) → modelo → puntaje y recomendación**\n\n"
         "El preprocesamiento y el modelo forman un solo `Pipeline` de scikit-learn guardado en "
-        "`models/modelo_preliminar.joblib`, de modo que la aplicación aplica exactamente las mismas "
+        "`models/modelo_final.joblib`, de modo que la aplicación aplica exactamente las mismas "
         "transformaciones que se usaron al entrenar."
     )
-    metricas = config.REPORTS_DIR / "metricas_validacion.csv"
-    if metricas.exists():
-        st.subheader("Desempeño en validación")
-        tabla = pd.read_csv(metricas)
-        st.dataframe(tabla[["modelo", "pr_auc", "roc_auc", "captura_top20", "lift_top20"]].round(3),
-                     hide_index=True, width="stretch")
+    st.subheader("Resultados en la prueba final")
+    st.write("1,814 contactos posteriores a los de entrenamiento, evaluados una sola vez. "
+             "La regla prioriza a quienes aceptaron antes y después a los ya contactados.")
+    res = pd.read_csv(config.REPORTS_DIR / "tf1_prueba_final.csv")
+    captura = res[res["metrica"] == "captura_top20"].pivot(index="modelo", columns="tramo", values="valor")
+    captura = captura.loc[res["modelo"].unique(), res["tramo"].unique()] * 100
+    st.dataframe(captura.style.format("{:.1f} %"), width="stretch")
+    st.caption("Captura: % de suscriptores que quedan en el 20 % con mayor puntaje de cada tramo. "
+               "La logística se reporta como comparación y no reemplazó al modelo elegido tras ver la prueba.")
     st.subheader("Limitaciones")
     st.markdown(
-        "- Entrenado con un solo banco portugués entre 2008 y 2010.\n"
-        "- En una prueba temporal (entrenar con el pasado, evaluar en el periodo más reciente) el modelo "
-        "capta solo 32-37 % de los suscriptores en el top 20 %, casi lo mismo que una regla simple.\n"
-        "- El mes de la llamada pesa mucho y probablemente refleja el tipo de campaña, no una estacionalidad estable.\n"
+        "- El modelo supera a la regla en el resto de mayo de 2009, pero es peor desde junio, cuando cambia la "
+        "tasa de suscripción.\n"
+        "- En validación, encontró solo al 6.8 % de los suscriptores del grupo con saldos bajos o negativos.\n"
+        "- La edad pesa mucho, pero había pocos clientes mayores de 60 para entrenar. Usarla también puede causar un "
+        "trato desigual.\n"
+        "- Los datos son de un solo banco portugués, entre 2008 y 2010.\n"
         "- Las relaciones son asociaciones, no causas."
     )

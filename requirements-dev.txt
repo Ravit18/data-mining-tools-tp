@@ -6,7 +6,6 @@ ucimlrepo==0.0.7
 ipykernel==7.3.0
 nbconvert==7.17.1
 
-# TF1: experimentación e interpretabilidad
+# TF1: experimentación
 optuna==5.1.0
 mlflow==3.18.0
-shap==0.54.1
