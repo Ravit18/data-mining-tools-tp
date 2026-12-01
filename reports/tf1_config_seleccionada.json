@@ -1,0 +1,24 @@
+{
+  "elegido": {
+    "modelo": "Random Forest",
+    "variante": "sin fecha",
+    "params": {
+      "max_depth": 6,
+      "min_samples_leaf": 3,
+      "max_features": 0.6787092384614882,
+      "class_weight": null
+    },
+    "run_id": "ee664f4451094f4484c8adfabe5da585",
+    "pr_auc_ventanas": 0.2532
+  },
+  "comparacion": {
+    "modelo": "Regresión logística",
+    "variante": "sin fecha ni unknown",
+    "params": {
+      "C": 0.17734643128300398,
+      "class_weight": "balanced"
+    },
+    "run_id": "ab110e559c384d9984f1aaf32fc2be8b",
+    "pr_auc_ventanas": 0.2395
+  }
+}

@@ -85,9 +85,13 @@ def threshold_metrics(y_true, scores, threshold):
 
 
 def gain_curve(y_true, scores):
-    """Curva de ganancia acumulada: % de clientes llamados vs % de suscriptores captados."""
+    """Curva de ganancia acumulada: % de clientes llamados vs % de suscriptores captados.
+
+    Los empates se reparten por su tasa promedio, igual que en `capture_at_k`.
+    """
     y_true = np.asarray(y_true)
     orden = np.argsort(-np.asarray(scores), kind="stable")
-    captados = np.cumsum(y_true[orden]) / y_true.sum()
+    y_esperado = pd.Series(y_true).groupby(np.asarray(scores)).transform("mean").to_numpy()
+    captados = np.cumsum(y_esperado[orden]) / y_true.sum()
     llamados = np.arange(1, len(y_true) + 1) / len(y_true)
     return pd.DataFrame({"pct_llamados": llamados, "pct_captados": captados})

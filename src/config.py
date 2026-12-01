@@ -6,6 +6,9 @@ DATA_RAW = ROOT / "data" / "raw" / "bank_marketing.csv"
 MODELS_DIR = ROOT / "models"
 REPORTS_DIR = ROOT / "reports"
 FIGURES_DIR = REPORTS_DIR / "figures"
+EXPERIMENTS_CSV = REPORTS_DIR / "tf1_experimentos.csv"
+SELECTED_JSON = REPORTS_DIR / "tf1_config_seleccionada.json"
+FINAL_MODEL = MODELS_DIR / "modelo_final.joblib"
 
 UCI_ID = 222
 SEED = 42
@@ -24,6 +27,8 @@ TEMPORAL_CUTOFF = 36163
 # Inicio de feb, mar y may de 2009. Antes de la fila 24060 nadie tiene historial de campañas
 # (`pdays`, `poutcome`), así que ventanas más tempranas entrenarían sin esa señal.
 TEMPORAL_VAL_STARTS = [28905, 31201, 34177]
+# Inicio de junio de 2009: divide la prueba final en dos tramos con tasas muy distintas.
+JUNE_2009_START = 39752
 
 NUM_SCALE = ["age", "day"]
 NUM_SIGNED_LOG = ["balance"]
